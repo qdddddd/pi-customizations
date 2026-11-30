@@ -24,3 +24,6 @@
 !/.gitignore
 !/README.md
 !/patch-pi-ui.py
+!/agent/extensions/ui-patch/
+/agent/extensions/ui-patch/*
+!/agent/extensions/ui-patch/*.ts

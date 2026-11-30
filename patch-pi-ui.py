@@ -2,6 +2,7 @@ from argparse import ArgumentParser
 from hashlib import sha256
 from pathlib import Path
 import json
+import re
 import shutil
 import tempfile
 
@@ -238,6 +239,72 @@ add_build(
      "e2b79bd7410b1b9e99e64dbdbe8d8c951e2eb91f22dd616b89a8d780221937ed",
      "e77be136641ac83cb69572f9dc0868aa41d3bcc538c648849ddbf6fff1c32320"),
 )
+add_build(
+    "1.7.0",
+    ("chunk-Q6QBNASS.js", REPLACEMENTS,
+     "d4a719850db037494812e37ee19f73e61fd141a67d7e7e5149a4bf137a24a00e",
+     "10d43415ca4268536ec080e44003e6559ad0df7663e65f1d65a6feb38064cfb5"),
+    ("chunk-G5K7SYL7.js", PATH_REPLACEMENTS,
+     "4715a39fdd87adcd62a5761de46a30a699ee52b823a61f1160dd23d0dd5f200a",
+     "ee762ddf17d17c756bbafc547f13c907543f36fda702c9973c32aedf987ac5b4"),
+    ("chunk-V7D5E4XS.js", FOCUS_REPLACEMENTS,
+     "7cfce7f2688f8e85001e2e1b981899904384de9dcfd3352f6aa3102d46027427",
+     "bea8f47ab2e983757dac2b3ac9ac77e0134170119e7951057924550e2230a69a"),
+)
+
+
+# Discovery matches each group by its anchors. These are the module-level names that the inserted code uses but
+# no anchor contains; an unpinned chunk must already reference them, or the patched code would fail at run time.
+GROUPS = (
+    (REPLACEMENTS, ("Text", "MouseRegion", "truncateToWidth", "keyText", "formatToolCallWithArgs")),
+    (PATH_REPLACEMENTS, ()),
+    (FOCUS_REPLACEMENTS, ()),
+)
+# Written by --undo and removed by a manual apply; the startup extension (--auto) leaves the UI alone while it exists.
+UNDONE = Path(__file__).resolve().with_name(".ui-patch-undone")
+
+
+def apply_all(data, pairs):
+    """Apply replacements in order, or return None if any anchor is missing or ambiguous."""
+    for before, after in pairs:
+        if data.count(before.encode()) != 1:
+            return None
+        data = data.replace(before.encode(), after.encode())
+    return data
+
+
+def discover_build(parser, package):
+    """Find the bundles for an unpinned Pi version by their anchors.
+
+    Each replacement group must apply cleanly to exactly one chunk, either forward (unpatched) or in reverse
+    (already patched), and the opposite direction must restore the exact bytes, so a patch applied now can
+    later be recognised and undone. The checksums come from that simulation, so the rest of the script
+    treats the result like a pinned build.
+    """
+    chunks = sorted((package / "dist/bundle/chunks").glob("*.js"))
+    build = []
+    for replacements, names in GROUPS:
+        reverse = [(after, before) for before, after in reversed(replacements)]
+        found = []
+        for chunk in chunks:
+            data = chunk.read_bytes()
+            if replacements[0][0].encode() not in data and replacements[-1][1].encode() not in data:
+                continue
+            if (custom := apply_all(data, replacements)) is not None and apply_all(custom, reverse) == data:
+                found.append((chunk, data, custom))
+            elif (original := apply_all(data, reverse)) is not None and apply_all(original, replacements) == data:
+                found.append((chunk, original, data))
+        if len(found) != 1:
+            parser.error(f"A UI patch group matched {len(found)} bundles instead of one; the patch needs updating.")
+        chunk, original, custom = found[0]
+        missing = [name for name in names if not re.search(rb"\b%s\b" % name.encode(), original)]
+        if missing:
+            parser.error(f"{chunk.name} lacks {', '.join(missing)}, which the UI patch uses; the patch needs updating.")
+        if any(chunk.relative_to(package) == other[0] for other in build):
+            parser.error(f"Two UI patch groups matched {chunk.name}; the patch needs updating.")
+        original, custom = sha256(original).hexdigest(), sha256(custom).hexdigest()
+        build.append((chunk.relative_to(package), replacements, {original: 0, custom: len(replacements)}, original, custom))
+    return tuple(build)
 
 
 def plan_patch(parser, bundle, replacements, steps_by_hash, target, undo):
@@ -269,7 +336,10 @@ def replace_bundle(parser, bundle, original, updated):
             stream.write(updated)
             stream.close()
             shutil.copymode(bundle, staged)
-            if bundle.read_bytes() != original:
+            current = bundle.read_bytes()
+            if current == updated:
+                return  # A concurrent run (another Pi starting after the same update) already wrote it.
+            if current != original:
                 parser.error("The installed bundle changed while applying the patch.")
             staged.replace(bundle)
         finally:
@@ -280,7 +350,10 @@ def main():
     parser = ArgumentParser(description="Apply or reverse the compact Pi transcript patch.")
     parser.add_argument("--package-dir", type=Path, help="Pi npm package directory. Defaults to the package behind pi on PATH.")
     parser.add_argument("--undo", action="store_true", help="Restore the original bundle bytes.")
+    parser.add_argument("--auto", action="store_true", help="Do nothing after --undo until the patch is applied manually.")
     args = parser.parse_args()
+    if args.auto and UNDONE.exists():
+        return
     package = args.package_dir
     if package is None:
         executable = shutil.which("pi")
@@ -292,12 +365,15 @@ def main():
         if package is None:
             parser.error("The Pi npm package was not found. Supply --package-dir if needed.")
     version = json.loads((package / "package.json").read_text())["version"]
-    if version not in BUILDS:
-        parser.error(f"Pi {version} is not supported. Supported builds: {', '.join(BUILDS)}.")
+    build = BUILDS.get(version) or discover_build(parser, package)
     patches = [
         plan_patch(parser, package / chunk, replacements, steps, original if args.undo else custom, args.undo)
-        for chunk, replacements, steps, original, custom in BUILDS[version]
+        for chunk, replacements, steps, original, custom in build
     ]
+    if args.undo:
+        UNDONE.touch()
+    else:
+        UNDONE.unlink(missing_ok=True)
     if not any(patches):
         print("Pi already has the requested UI.")
         return
