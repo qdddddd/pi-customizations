@@ -31,8 +31,10 @@ export default function (pi: ExtensionAPI) {
 		execFile("python3", args, { timeout: 60_000 }, (error, stdout, stderr) => {
 			try {
 				if (error) {
-					const reason = error.killed ? "timed out" : (stderr || error.message).trim().split("\n").at(-1);
-					ui?.notify(`UI patch failed: ${reason}`, "error");
+					// The script's error starts with a one-line summary after "error: "; the detail follows on later lines.
+					const summary = stderr.split("\n").find((line) => line.includes("error: "))?.split("error: ")[1];
+					const reason = error.killed ? "timed out" : (summary ?? error.message.trim().split("\n").at(-1));
+					ui?.notify(`UI patch failed: ${reason} Run patch-pi-ui.py for details.`, "error");
 				} else if (stdout.includes("Restart")) {
 					ui?.notify("UI patch applied to the updated Pi. Restart Pi to load it.", "info");
 				}

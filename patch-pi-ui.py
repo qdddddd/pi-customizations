@@ -256,9 +256,9 @@ add_build(
 # Discovery matches each group by its anchors. These are the module-level names that the inserted code uses but
 # no anchor contains; an unpinned chunk must already reference them, or the patched code would fail at run time.
 GROUPS = (
-    (REPLACEMENTS, ("Text", "MouseRegion", "truncateToWidth", "keyText", "formatToolCallWithArgs")),
-    (PATH_REPLACEMENTS, ()),
-    (FOCUS_REPLACEMENTS, ()),
+    ("transcript", REPLACEMENTS, ("Text", "MouseRegion", "truncateToWidth", "keyText", "formatToolCallWithArgs")),
+    ("path color", PATH_REPLACEMENTS, ()),
+    ("terminal focus", FOCUS_REPLACEMENTS, ()),
 )
 # Written by --undo and removed by a manual apply; the startup extension (--auto) leaves the UI alone while it exists.
 UNDONE = Path(__file__).resolve().with_name(".ui-patch-undone")
@@ -273,6 +273,57 @@ def apply_all(data, pairs):
     return data
 
 
+def progress(data, pairs):
+    """Apply replacements in order until an anchor is missing or ambiguous; return the bytes and that step."""
+    for step, (before, after) in enumerate(pairs):
+        if data.count(before.encode()) != 1:
+            return data, step
+        data = data.replace(before.encode(), after.encode())
+    return data, len(pairs)
+
+
+def matched_prefix(data, anchor):
+    """Length of the longest prefix of anchor that occurs in data."""
+    anchor = anchor.encode()
+    low, high = 0, len(anchor)
+    while low < high:  # Every prefix of a present prefix is present, so the length can be bisected.
+        middle = (low + high + 1) // 2
+        low, high = (middle, high) if anchor[:middle] in data else (low, middle - 1)
+    return low
+
+
+def closest(data, anchor):
+    """Describe where the longest prefix of anchor occurs in data, with the code that follows it there."""
+    length = matched_prefix(data, anchor)
+    if length < 16:
+        return "nothing similar"
+    start = data.find(anchor.encode()[:length])
+    found = data[start : start + length + 100].decode(errors="replace")
+    return f"the first {length} of {len(anchor.encode())} bytes match, then the code reads:\n    {found}"
+
+
+def diagnose(label, replacements, chunks):
+    """Explain why a group matched no chunk, from the chunk and direction where it got furthest."""
+    reverse = [(after, before) for before, after in reversed(replacements)]
+    attempts = []
+    for chunk, data in chunks:
+        for pairs in (replacements, reverse):
+            reached, step = progress(data, pairs)
+            # Rank by steps applied, then by how much of the failing anchor is present.
+            near = matched_prefix(reached, pairs[step][0]) if step < len(pairs) else 0
+            attempts.append(((step, near), reached, step, chunk, pairs is reverse))
+    _, reached, step, chunk, undo = max(attempts, key=lambda attempt: attempt[0])
+    if step == len(replacements):
+        return f"It applies to {chunk.name}, but reversing it does not restore the same bytes."
+    where = f"the '{label}' patch, step {step + 1} of {len(replacements)}, in {chunk.name}"
+    anchor = reverse[step][0] if undo else replacements[step][0]
+    count = reached.count(anchor.encode())
+    if count > 1:
+        return f"The anchor of {where} occurs {count} times:\n    {anchor}"
+    state = "patched" if undo else "unpatched"
+    return f"The anchor of {where} ({state}) is missing:\n    {anchor}\n  Closest: {closest(reached, anchor)}"
+
+
 def discover_build(parser, package):
     """Find the bundles for an unpinned Pi version by their anchors.
 
@@ -281,27 +332,29 @@ def discover_build(parser, package):
     later be recognised and undone. The checksums come from that simulation, so the rest of the script
     treats the result like a pinned build.
     """
-    chunks = sorted((package / "dist/bundle/chunks").glob("*.js"))
+    chunks = [(chunk, chunk.read_bytes()) for chunk in sorted((package / "dist/bundle/chunks").glob("*.js"))]
     build = []
-    for replacements, names in GROUPS:
+    for label, replacements, names in GROUPS:
         reverse = [(after, before) for before, after in reversed(replacements)]
         found = []
-        for chunk in chunks:
-            data = chunk.read_bytes()
+        for chunk, data in chunks:
             if replacements[0][0].encode() not in data and replacements[-1][1].encode() not in data:
                 continue
             if (custom := apply_all(data, replacements)) is not None and apply_all(custom, reverse) == data:
                 found.append((chunk, data, custom))
             elif (original := apply_all(data, reverse)) is not None and apply_all(original, replacements) == data:
                 found.append((chunk, original, data))
-        if len(found) != 1:
-            parser.error(f"A UI patch group matched {len(found)} bundles instead of one; the patch needs updating.")
+        if not found:
+            parser.error(f"The '{label}' patch needs updating for this Pi.\n{diagnose(label, replacements, chunks)}")
+        if len(found) > 1:
+            names_found = ", ".join(chunk.name for chunk, *_ in found)
+            parser.error(f"The '{label}' patch matched several bundles ({names_found}); it needs updating.")
         chunk, original, custom = found[0]
         missing = [name for name in names if not re.search(rb"\b%s\b" % name.encode(), original)]
         if missing:
-            parser.error(f"{chunk.name} lacks {', '.join(missing)}, which the UI patch uses; the patch needs updating.")
+            parser.error(f"{chunk.name} lacks {', '.join(missing)}, which the '{label}' patch uses; it needs updating.")
         if any(chunk.relative_to(package) == other[0] for other in build):
-            parser.error(f"Two UI patch groups matched {chunk.name}; the patch needs updating.")
+            parser.error(f"Two UI patches matched {chunk.name}; the '{label}' patch needs updating.")
         original, custom = sha256(original).hexdigest(), sha256(custom).hexdigest()
         build.append((chunk.relative_to(package), replacements, {original: 0, custom: len(replacements)}, original, custom))
     return tuple(build)
