@@ -15,8 +15,9 @@ const footer = FooterComponent.prototype as FooterComponent & { [PRISTINE]?: Foo
 const pristine = (footer[PRISTINE] ??= footer.render);
 
 /**
- * Moves the model from the footer to the prompt: its id is shown at the right end of the prompt's top border,
- * where pi embeds the "Working" status at the left end. The footer hides the model and cumulative token counts.
+ * Swaps the session name and the model: the session name is shown at the right end of the prompt's top border,
+ * where pi embeds the "Working" status at the left end, and the model id takes the session name's place after
+ * the path on the footer's first line. The footer's stats line drops the model and cumulative token counts.
  * Unloading the extension restores the footer.
  */
 export default function (pi: ExtensionAPI) {
@@ -37,9 +38,10 @@ export default function (pi: ExtensionAPI) {
 		}
 
 		protected renderTopBorder(width: number, hiddenLineCount: number): string {
+			const name = pi.getSessionName();
 			const room = width - MIN_BORDER - 4; // the name sits in " name ──"
-			if (!model || room < 1) return super.renderTopBorder(width, hiddenLineCount);
-			const tail = ` ${truncateToWidth(model, room, "…")} ──`;
+			if (!name || room < 1) return super.renderTopBorder(width, hiddenLineCount);
+			const tail = ` ${truncateToWidth(name, room, "…")} ──`;
 			return super.renderTopBorder(width - visibleWidth(tail), hiddenLineCount) + this.borderColor(tail);
 		}
 	}
@@ -50,6 +52,19 @@ export default function (pi: ExtensionAPI) {
 		ctx.ui.setEditorComponent((tui, theme, keybindings) => new ModelBorderEditor(tui, theme, keybindings));
 		footer.render = function (width) {
 			const lines = pristine.call(this, width);
+			// Pi ends the path line with " • <session name>"; render it untruncated, put the model there instead and
+			// truncate the result the way Pi does.
+			const { session } = this as unknown as { session: { sessionManager: { getSessionName(): string | undefined } } };
+			const name = session.sessionManager.getSessionName();
+			const theme = ctx.ui.theme;
+			const full = pristine.call(this, 10_000)[0];
+			const [open, close] = theme.fg("dim", "\0").split("\0");
+			if (full.startsWith(open) && full.endsWith(close)) {
+				let path = full.slice(open.length, full.length - close.length);
+				if (name && path.endsWith(` • ${name}`)) path = path.slice(0, -` • ${name}`.length);
+				if (model) path += ` • ${model}`;
+				lines[0] = truncateToWidth(theme.fg("dim", path), width, theme.fg("dim", "..."));
+			}
 			if (lines.length > 1) {
 				// Give Pi room to render all the stats before removing the counts on narrow terminals.
 				const statsLine = width < 80 ? pristine.call(this, 80)[1] : lines[1];
@@ -83,6 +98,10 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_shutdown", () => {
 		footer.render = pristine;
+	});
+
+	pi.on("session_info_changed", () => {
+		screen?.requestRender();
 	});
 
 	pi.on("model_select", (event) => {

@@ -49,9 +49,9 @@ Anthropic has no balance endpoint. The Console Billing page is the only place th
 
 Run the tests with `node --test agent/extensions/anthropic-credit/`.
 
-## Model name in the prompt border
+## Session name in the prompt border
 
-The `model-border` extension moves the model from the footer to the prompt. The active model's id appears at the right end of the prompt's top border, opposite the `Working` status at the left end, and the footer's `(provider) model • thinking level` is dropped from the stats line. The thinking level is then shown only by the border's colour. The label follows model changes, is drawn in the border's colour, is shortened on narrow terminals and is dropped when the border has no room for it.
+The `model-border` extension swaps the session name and the model. The session name appears at the right end of the prompt's top border, opposite the `Working` status at the left end, and the active model's id takes its place after the path on the footer's first line. The footer's `(provider) model • thinking level` is dropped from the stats line, so the thinking level is shown only by the border's colour. The border label follows `/name`, is drawn in the border's colour, is shortened on narrow terminals and is dropped when the border has no room for it; an unnamed session shows a plain border.
 
 The label comes from replacing Pi's prompt editor with a `CustomEditor` subclass that keeps the built-in editor behaviour, so it conflicts with any other extension that replaces the editor. Pi uses the last editor loaded. Pi installs a fresh editor on every reload and session switch, so the extension keeps the submitted prompts and replays them into each new editor, which keeps the up arrow's history across `/reload` and `/new`. The footer hides the input, output, cache-read and cache-write token totals and shows the cache hit rate with a `🖫` prefix. Unloading the extension restores the original footer.
 
