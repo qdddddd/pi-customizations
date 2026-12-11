@@ -40,12 +40,12 @@ Run the tests with `node --test agent/extensions/claude-code/`.
 
 ## Anthropic credit in the footer
 
-The `anthropic-credit` extension estimates the remaining Anthropic API credit, displayed as `claude ~$142.30`. With `model-border` enabled, the balance appears at the right end of the metrics row. The figure turns yellow under $20 and red under $5.
+The `anthropic-credit` extension estimates the remaining Anthropic API credit, displayed as `claude ~$142.30`. With `model-border` enabled, the balance appears at the right end of the metrics row. The figure turns yellow under $20 and red under $5. It is shown only while the active model belongs to the `anthropic` provider and uses an API key, and is hidden for other providers and for a Claude subscription login. `/balance` works with any model.
 
 Anthropic has no balance endpoint. The Console Billing page is the only place the credit is shown, the cost report needs an organization-scoped key and reports spend before credits are applied, and Messages responses carry rate limits but nothing about credit. So the figure is an estimate: `/balance <usd>` records the balance read from the Billing page, and the footer shows that amount minus what Pi has spent on the `anthropic` provider since, priced from Pi's model table (its rates match Anthropic's published prices). `/balance` alone shows the amount, the time it was set, the spend since and the number of calls. Run `/balance <usd>` again to correct drift, after a top-up, and when the monthly included credits refresh.
 
 - **What counts.** Assistant messages of the `anthropic` provider in saved sessions: `~/.pi/agent/sessions` and the sessions of omp-workflow subagents in `~/.pi/agent/omp-workflow/agents`, which run without extensions. Each provider response counts once, so a forked session does not count twice. Runs with `--no-session`, in-memory subagents, and anything else that uses the same key are not counted.
-- **Storage and refresh.** The balance and its time are in `~/.pi/agent/anthropic-credit.json`, shared by every Pi process. The footer refreshes at session start and after each turn, reading only the session files modified since the balance was set.
+- **Storage and refresh.** The balance and its time are in `~/.pi/agent/anthropic-credit.json`, shared by every Pi process. The footer refreshes at session start, on a model change and after each turn, reading only the session files modified since the balance was set.
 
 Run the tests with `node --test agent/extensions/anthropic-credit/`.
 

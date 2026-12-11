@@ -11,6 +11,7 @@ const usd = (value: number) => `$${value.toFixed(2)}`;
 /**
  * Shows the Anthropic API credit left in the footer. Anthropic has no balance endpoint, so the number is an
  * estimate: the balance read from the Console and entered with /balance, minus what saved sessions spent since.
+ * It is hidden unless the active model spends that credit.
  */
 export default function (pi: ExtensionAPI) {
 	const agentDir = getAgentDir();
@@ -26,7 +27,12 @@ export default function (pi: ExtensionAPI) {
 		return { anchor, spent, left: Math.max(0, anchor.amount - spent.cost) };
 	}
 
+	// The credit pays for the anthropic provider with an API key, not for a Claude subscription or another provider.
+	const spendsCredit = ({ model, modelRegistry }: ExtensionContext) =>
+		model?.provider === "anthropic" && !modelRegistry.isUsingOAuth(model);
+
 	async function show(ctx: ExtensionContext) {
+		if (!spendsCredit(ctx)) return ctx.ui.setStatus(STATUS, undefined);
 		const { theme } = ctx.ui;
 		const state = await estimate();
 		if (!state) return ctx.ui.setStatus(STATUS, theme.fg("dim", "claude credit: /balance <usd>"));
@@ -58,6 +64,7 @@ export default function (pi: ExtensionAPI) {
 
 	// Pi stores a message after its message_end handlers run, so the spend is read at turn_end.
 	pi.on("session_start", (_event, ctx) => void refresh(ctx));
+	pi.on("model_select", (_event, ctx) => void refresh(ctx));
 	pi.on("turn_end", (_event, ctx) => void refresh(ctx));
 	pi.on("agent_end", (_event, ctx) => void refresh(ctx));
 
