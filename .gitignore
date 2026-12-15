@@ -21,6 +21,9 @@
 !/agent/extensions/model-border/
 /agent/extensions/model-border/*
 !/agent/extensions/model-border/*.ts
+!/agent/extensions/peers/
+/agent/extensions/peers/*
+!/agent/extensions/peers/*.ts
 !/.gitignore
 !/README.md
 !/patch-pi-ui.py

@@ -1,6 +1,6 @@
 # Pi customizations
 
-This repository stores the user-level Pi settings, the Alt+P model picker binding, both Gruvbox themes, the workflow extension, the Claude Code bridge extension, and the compact transcript patch. The workflow extension provides `/advisor`, `/review`, `/agents`, hashline editing, project memory, interactive forms, language-server tools, and a debugger.
+This repository stores the user-level Pi settings, the Alt+P model picker binding, both Gruvbox themes, the workflow extension, the Claude Code bridge extension, the peer messaging extension, and the compact transcript patch. The workflow extension provides `/advisor`, `/review`, `/agents`, hashline editing, project memory, interactive forms, language-server tools, and a debugger.
 
 ## Restore the configuration
 
@@ -37,6 +37,18 @@ The `claude-code` extension connects Pi to Claude Code's instructions, memory an
 - **What the import keeps.** It follows `claude --resume`: the active branch of the transcript, starting at the last compaction. Claude Code's summary becomes a Pi compaction entry. The newest messages that fit the budget are replayed, including every block of each response with its tool results, user images, and background task results. Bash, Read, Edit and Write appear under Pi's tool names, and thinking blocks are dropped. Prompts of the messages that did not fit are listed in the summary, which also names the transcript for deeper lookups. Common secret formats are redacted while the transcript is read, before any text is clipped: private keys, API and bot tokens, URL credentials, and `*_TOKEN=`-style assignments. A session that is still open in Claude Code is imported as a snapshot and is not synced afterwards.
 
 Run the tests with `node --test agent/extensions/claude-code/`.
+
+## Messages between Pi and Claude Code sessions
+
+The `peers` extension adds Pi sessions to Claude Code's local cross-session messaging, so a Pi session and a Claude Code session can message each other the way two Claude Code sessions do. Link it with `ln -s "$PWD/agent/extensions/peers" ~/.pi/agent/extensions/peers`, then run `/reload`. It works on macOS, in Pi's TUI and RPC modes.
+
+- **Claude Code to Pi.** A Pi session appears in Claude Code's `ListAgents` as `pi-<session name>`, or `pi-<folder>-<pid>` when it has no name. `SendMessage` starts a turn in an idle session and steers a busy one. The text is marked as a peer message, not as user instructions.
+- **Pi to Claude Code.** Pi gets its own `ListAgents` and `SendMessage` tools, and `/peers` lists the sessions. Pi reports that it runs without permission prompts, so a Claude Code session that prompts for permissions holds its messages for approval unless `crossSessionInbound` is `"accept"` in Claude Code's settings.
+- **Approval.** Pi asks before it accepts the first message from each sender, and asks again after a reload. Start Pi with `PI_ACCEPT_PEERS=1` to skip the dialog, for example for an unattended session. Any local session of the same user can then start turns in it, and Pi runs tools without approval.
+- **Opting out.** `PI_NO_PEERS=1` keeps a session off the list.
+- **Limits.** Pi sends at most 16 messages per 10 minutes, counted from the last user input, and accepts at most 12 per minute, without repeats. Requests for an idle notice are ignored. A Pi process that is force-killed leaves its registry file and socket behind.
+
+The session registry (`~/.claude/sessions`) and the message format are not documented by Claude Code. They match version 2.1.346 and may change with an update.
 
 ## Anthropic credit in the footer
 
