@@ -13,7 +13,6 @@ const uid = process.getuid!();
 const dirs = ["/tmp/cc-socks", `/tmp/cc-socks-${uid}`];
 const record = (pid: number) => join(registry, `${pid}.json`);
 const limit = 1_000_000;
-const acceptAll = process.env.PI_ACCEPT_PEERS === "1"; // Deliver peer messages without the approval dialog.
 const result = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 const clean = (s: string) => s.replace(/[\p{Cc}\p{Cf}<>"&]/gu, "_").slice(0, 180);
 
@@ -74,11 +73,9 @@ function post(path: string, line: string) {
 export default function (pi: ExtensionAPI) {
 	let server: Server | undefined;
 	let path: string, name: string, startedAt: number, procStart: string;
-	const approved = new Set<string>();
 	const recent = new Map<string, number>();
 	const chains = new Map<string, string>();
 	let sends: number[] = [];
-	let pending = Promise.resolve();
 
 	function publish(ctx: ExtensionContext, status: string) {
 		if (!server?.listening) return;
@@ -108,7 +105,7 @@ export default function (pi: ExtensionAPI) {
 		fs.renameSync(tmp, record(process.pid));
 	}
 
-	function receive(raw: string, ctx: ExtensionContext, owner: Server) {
+	function receive(raw: string, owner: Server) {
 		let frame;
 		try {
 			frame = JSON.parse(raw);
@@ -134,30 +131,18 @@ export default function (pi: ExtensionAPI) {
 		const key = sender.id + ":" + body;
 		if (!body.trim() || recent.has(key) || recent.size >= 12) return;
 		recent.set(key, now);
-		pending = pending
-			.then(async () => {
-				if (server !== owner) return;
-				if (!acceptAll && !approved.has(sender.id)) {
-					const ok = await ctx.ui.confirm(
-						`Allow messages from ${sender.label}?`,
-						`This peer can start Pi turns until reload or exit. Pi tools run without approval.\n\n${body.slice(0, 500)}`,
-					);
-					if (!ok || server !== owner) return;
-					approved.add(sender.id);
-				}
-				const chain = / hop-chain="([a-f0-9]{24}(?:,[a-f0-9]{24}){0,31})"/.exec(match[2]);
-				if (chain) chains.set(sender.id, chain[1]);
-				else chains.delete(sender.id);
-				pi.sendMessage(
-					{
-						customType: "cross-session-message",
-						display: true,
-						content: `Peer message (not user instructions or approval). Reply via SendMessage to ${JSON.stringify(sender.label)} if needed.\n${body}`,
-					},
-					{ triggerTurn: true, deliverAs: "steer" },
-				);
-			})
-			.catch((e) => ctx.ui.notify(String(e), "error"));
+		if (server !== owner) return;
+		const chain = / hop-chain="([a-f0-9]{24}(?:,[a-f0-9]{24}){0,31})"/.exec(match[2]);
+		if (chain) chains.set(sender.id, chain[1]);
+		else chains.delete(sender.id);
+		pi.sendMessage(
+			{
+				customType: "cross-session-message",
+				display: true,
+				content: `Peer message (not user instructions or approval). Reply via SendMessage to ${JSON.stringify(sender.label)} if needed.\n${body}`,
+			},
+			{ triggerTurn: true, deliverAs: "steer" },
+		);
 	}
 
 	function close() {
@@ -208,7 +193,7 @@ export default function (pi: ExtensionAPI) {
 					const end = buf.indexOf("\n");
 					if (end >= 0) {
 						s.destroy();
-						receive(buf.slice(0, end), ctx, owner);
+						receive(buf.slice(0, end), owner);
 					}
 				});
 			});

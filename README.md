@@ -44,7 +44,7 @@ The `peers` extension adds Pi sessions to Claude Code's local cross-session mess
 
 - **Claude Code to Pi.** A Pi session appears in Claude Code's `ListAgents` as `pi-<session name>`, or `pi-<folder>-<pid>` when it has no name. `SendMessage` starts a turn in an idle session and steers a busy one. The text is marked as a peer message, not as user instructions.
 - **Pi to Claude Code.** Pi gets its own `ListAgents` and `SendMessage` tools, and `/peers` lists the sessions. Pi reports that it runs without permission prompts, so a Claude Code session that prompts for permissions holds its messages for approval unless `crossSessionInbound` is `"accept"` in Claude Code's settings.
-- **Approval.** Pi asks before it accepts the first message from each sender, and asks again after a reload. Start Pi with `PI_ACCEPT_PEERS=1` to skip the dialog, for example for an unattended session. Any local session of the same user can then start turns in it, and Pi runs tools without approval.
+- **Acceptance.** Pi accepts messages without asking. Only sessions of the same local user can reach its socket, and any of them can start turns in which Pi runs tools without approval.
 - **Opting out.** `PI_NO_PEERS=1` keeps a session off the list.
 - **Limits.** Pi sends at most 16 messages per 10 minutes, counted from the last user input, and accepts at most 12 per minute, without repeats. Requests for an idle notice are ignored. A Pi process that is force-killed leaves its registry file and socket behind.
 
