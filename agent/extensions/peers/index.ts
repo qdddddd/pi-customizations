@@ -72,6 +72,9 @@ function post(path: string, line: string) {
 
 export default function (pi: ExtensionAPI) {
 	let server: Server | undefined;
+	let starting: Promise<void> | undefined;
+	let failure = "";
+	let stopped = false;
 	let path: string, name: string, startedAt: number, procStart: string;
 	const recent = new Map<string, number>();
 	const chains = new Map<string, string>();
@@ -159,63 +162,90 @@ export default function (pi: ExtensionAPI) {
 		}
 	}
 
-	pi.on("session_start", async (_, ctx) => {
-		if (!ctx.hasUI || process.platform !== "darwin" || process.env.PI_NO_PEERS === "1") return;
+	async function listen(ctx: ExtensionContext) {
+		fs.mkdirSync(registry, { recursive: true, mode: 0o700 });
+		if (!privateDir(registry)) throw Error("Expected private Claude sessions directory");
+		const dir = dirs.find((d) => {
+			try {
+				fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+				return privateDir(d);
+			} catch {
+				return false;
+			}
+		});
+		if (!dir) throw Error("No private peer socket directory");
+		path = `${dir}/${process.pid}.sock`;
+		// Anything already at this pid's slot was left by a dead process whose pid we reused.
 		try {
-			fs.mkdirSync(registry, { recursive: true, mode: 0o700 });
-			if (!privateDir(registry)) throw Error("Expected private Claude sessions directory");
-			const dir = dirs.find((d) => {
-				try {
-					fs.mkdirSync(d, { recursive: true, mode: 0o700 });
-					return privateDir(d);
-				} catch {
-					return false;
+			if (fs.lstatSync(path).isSocket()) fs.unlinkSync(path);
+		} catch {}
+		startedAt ||= Date.now();
+		procStart ||= execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(process.pid)], {
+			encoding: "utf8",
+			env: { TZ: "UTC", LC_ALL: "C" },
+		}).trim();
+		const owner = createServer((s) => {
+			let buf = "";
+			s.on("error", () => s.destroy());
+			s.setTimeout(5000, () => s.destroy());
+			s.setEncoding("utf8");
+			s.on("data", (chunk) => {
+				if (owner !== server || (buf += chunk).length > limit + 1) return s.destroy();
+				const end = buf.indexOf("\n");
+				if (end >= 0) {
+					s.destroy();
+					receive(buf.slice(0, end), owner);
 				}
 			});
-			if (!dir) throw Error("No private peer socket directory");
-			path = `${dir}/${process.pid}.sock`;
-			// Anything already at this pid's slot was left by a dead process whose pid we reused.
-			try {
-				if (fs.lstatSync(path).isSocket()) fs.unlinkSync(path);
-			} catch {}
-			startedAt = Date.now();
-			procStart = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(process.pid)], {
-				encoding: "utf8",
-				env: { TZ: "UTC", LC_ALL: "C" },
-			}).trim();
-			const owner = createServer((s) => {
-				let buf = "";
-				s.on("error", () => s.destroy());
-				s.setTimeout(5000, () => s.destroy());
-				s.setEncoding("utf8");
-				s.on("data", (chunk) => {
-					if (owner !== server || (buf += chunk).length > limit + 1) return s.destroy();
-					const end = buf.indexOf("\n");
-					if (end >= 0) {
-						s.destroy();
-						receive(buf.slice(0, end), owner);
-					}
-				});
-			});
-			owner.maxConnections = 32;
-			server = owner;
-			await new Promise<void>((resolve, reject) => {
-				owner.once("error", reject);
-				owner.listen(path, resolve);
-			});
-			owner.on("error", (e) => ctx.ui.notify(String(e), "error"));
-			fs.chmodSync(path, 0o600);
-			publish(ctx, "idle");
-			process.once("exit", close);
-		} catch (e) {
-			close();
-			ctx.ui.notify(`Peer messaging unavailable: ${e}`, "error");
+		});
+		owner.maxConnections = 32;
+		server = owner;
+		await new Promise<void>((resolve, reject) => {
+			owner.once("error", reject);
+			owner.once("close", resolve); // Closed before it started listening.
+			owner.listen(path, resolve);
+		});
+		if (server !== owner) return;
+		owner.on("error", (e) => ctx.ui.notify(String(e), "error"));
+		fs.chmodSync(path, 0o600);
+		process.once("exit", close);
+	}
+
+	// Registers this session, or registers it again after its socket file or registry entry went missing.
+	async function sync(ctx: ExtensionContext, status: string) {
+		if (stopped || !ctx.hasUI || process.platform !== "darwin" || process.env.PI_NO_PEERS === "1") return;
+		let up = false;
+		try {
+			up = !!server?.listening && fs.lstatSync(path).isSocket();
+		} catch {}
+		if (!up) {
+			starting ??= (async () => {
+				close();
+				try {
+					await listen(ctx);
+					failure = "";
+				} catch (e) {
+					close();
+					if (String(e) !== failure) ctx.ui.notify(`Peer messaging unavailable: ${e}`, "error");
+					failure = String(e);
+				} finally {
+					starting = undefined;
+				}
+			})();
+			await starting;
 		}
+		publish(ctx, status);
+	}
+
+	pi.on("session_start", (_, ctx) => sync(ctx, "idle"));
+	// A reload or session switch starts a new instance; this one must not register again.
+	pi.on("session_shutdown", () => {
+		stopped = true;
+		close();
 	});
-	pi.on("session_shutdown", close);
-	pi.on("session_info_changed", (_, ctx) => publish(ctx, ctx.isIdle() ? "idle" : "busy"));
-	pi.on("agent_start", (_, ctx) => publish(ctx, "busy"));
-	pi.on("agent_settled", (_, ctx) => publish(ctx, "idle"));
+	pi.on("session_info_changed", (_, ctx) => sync(ctx, ctx.isIdle() ? "idle" : "busy"));
+	pi.on("agent_start", (_, ctx) => sync(ctx, "busy"));
+	pi.on("agent_settled", (_, ctx) => sync(ctx, "idle"));
 	pi.on("input", (event) => {
 		if (event.source !== "extension") {
 			sends = [];
