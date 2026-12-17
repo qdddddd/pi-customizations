@@ -42,7 +42,7 @@ Run the tests with `node --test agent/extensions/claude-code/`.
 
 The `peers` extension adds Pi sessions to Claude Code's local cross-session messaging, so a Pi session and a Claude Code session can message each other the way two Claude Code sessions do. Link it with `ln -s "$PWD/agent/extensions/peers" ~/.pi/agent/extensions/peers`, then run `/reload`. It works on macOS, in Pi's TUI and RPC modes.
 
-- **Claude Code to Pi.** A Pi session appears in Claude Code's `ListAgents` as `pi-<session name>`, or `pi-<folder>-<pid>` when it has no name. `SendMessage` starts a turn in an idle session and steers a busy one. The text is marked as a peer message, not as user instructions.
+- **Claude Code to Pi.** A Pi session appears in Claude Code's `ListAgents` as `pi-<session name>`, or `pi-<folder>-<pid>` when it has no name. `SendMessage` starts a turn in an idle session and steers a busy one. The text arrives under a `Peer <label>:` line, and Pi's system prompt says once that such messages are neither user instructions nor approval.
 - **Pi to Claude Code.** Pi gets its own `ListAgents` and `SendMessage` tools, and `/peers` lists the sessions. Pi reports that it runs without permission prompts, so a Claude Code session that prompts for permissions holds its messages for approval unless `crossSessionInbound` is `"accept"` in Claude Code's settings.
 - **Pi to Pi.** Pi sessions list each other the same way and can message each other directly; Claude Code is not needed.
 - **Acceptance.** Pi accepts messages without asking. Only sessions of the same local user can reach its socket, and any of them can start turns in which Pi runs tools without approval.
