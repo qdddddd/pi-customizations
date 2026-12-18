@@ -15,6 +15,10 @@
 !/agent/extensions/claude-code/
 /agent/extensions/claude-code/*
 !/agent/extensions/claude-code/*.ts
+!/agent/extensions/claude-code/kronos-memory/
+/agent/extensions/claude-code/kronos-memory/*
+!/agent/extensions/claude-code/kronos-memory/SKILL.md
+!/agent/extensions/claude-code/kronos-memory/resolve.ts
 !/agent/extensions/anthropic-credit/
 /agent/extensions/anthropic-credit/*
 !/agent/extensions/anthropic-credit/*.ts

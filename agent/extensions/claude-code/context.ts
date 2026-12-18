@@ -10,10 +10,10 @@ import { claudeDir } from "./transcript.ts";
 const MESSAGE_TYPE = "claude-instructions";
 
 /** External @path imports approved for this project in Claude Code (~/.claude.json, or .claude.json in CLAUDE_CONFIG_DIR). */
-async function approvedImports(pi: ExtensionAPI, cwd: string): Promise<boolean> {
+async function approvedImports(cwd: string): Promise<boolean> {
 	const file = process.env.CLAUDE_CONFIG_DIR ? join(process.env.CLAUDE_CONFIG_DIR, ".claude.json") : join(homedir(), ".claude.json");
 	const projects = JSON.parse(await readFile(file, "utf8").catch(() => "{}"))?.projects ?? {};
-	return [cwd, await projectRoot(pi, cwd)].some((key) => projects[key]?.hasClaudeMdExternalIncludesApproved === true);
+	return [cwd, await projectRoot(cwd)].some((key) => projects[key]?.hasClaudeMdExternalIncludesApproved === true);
 }
 
 /** Files a tool call touches: path arguments, and a Bash command that reads one file the way Claude Code counts it. */
@@ -56,7 +56,7 @@ export function registerInstructions(pi: ExtensionAPI) {
 					home: homedir(),
 					claude: claudeDir(),
 					agent: getAgentDir(),
-					approved: await approvedImports(pi, ctx.cwd),
+					approved: await approvedImports(ctx.cwd),
 					demandCap: contextWindow > 200_000 ? 150_000 : 40_000,
 				},
 				loaded,

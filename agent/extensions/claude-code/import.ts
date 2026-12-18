@@ -5,7 +5,7 @@ import { getAgentDir, SessionManager, type ExtensionAPI, type ExtensionCommandCo
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { copyId, findCopies, IMPORT_TYPE, type Copy } from "./copies.ts";
 import { counterFor } from "./count.ts";
-import { importedMemoryDir, loadMemory, projectRoot } from "./memory.ts";
+import { kronosMemory, projectRoot } from "./memory.ts";
 import { buildReplay, claudeDir, encodeProject, listSessions, loadTranscript, stamp, type Replay, type SessionInfo } from "./transcript.ts";
 
 const DEFAULT_BUDGET = 80_000;
@@ -79,7 +79,7 @@ function label(session: SessionInfo, copies: Map<string, Copy[]>): string {
 /** Claude Code project directories that belong to cwd: its own, its repository's, and every worktree of that repository. */
 async function projectDirs(pi: ExtensionAPI, cwd: string): Promise<string[]> {
 	const names = await readdir(join(claudeDir(), "projects")).catch(() => [] as string[]);
-	const root = await projectRoot(pi, cwd);
+	const root = await projectRoot(cwd);
 	const git = await pi.exec("git", ["worktree", "list", "--porcelain"], { cwd, timeout: 3000 }).catch(() => undefined);
 	const worktrees = git?.code === 0 ? git.stdout.split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length)) : [];
 	const own = new Set([root, await realpath(cwd), ...worktrees].map(encodeProject));
@@ -156,7 +156,7 @@ async function writeSession(ctx: ExtensionCommandContext, session: SessionInfo, 
 		if (ctx.model) sm.appendModelChange(ctx.model.provider, ctx.model.id);
 		if (ctx.thinkingLevel) sm.appendThinkingLevelChange(ctx.thinkingLevel);
 		sm.appendSessionInfo(`cc: ${name}`);
-		sm.appendCustomEntry(IMPORT_TYPE, { sessionId: session.id, transcript: session.path, importedAt: new Date().toISOString(), lastActivity: replay.lastTs, memoryDir: replay.memoryDir, ...replay.stats });
+		sm.appendCustomEntry(IMPORT_TYPE, { sessionId: session.id, transcript: session.path, importedAt: new Date().toISOString(), lastActivity: replay.lastTs, ...replay.stats });
 		await chmod(sm.getSessionFile()!, 0o600);
 		return sm.getSessionFile()!;
 	} catch (error) {
@@ -235,12 +235,10 @@ async function resume(pi: ExtensionAPI, ctx: ExtensionCommandContext, args: Args
 	const n = Math.max(0, ...copies.map((copy) => copy.n)) + 1;
 	const file = await writeSession(ctx, session, replay, name, copyId(session.id, n));
 	const { stats } = replay;
-	const memory = await loadMemory(pi, replay.cwd, replay.memoryDir);
 	const size = counted ? `${counted.toLocaleString("en-US")} tokens, counted` : `~${Math.round(stats.tokens / 1000)}k tokens, estimated`;
 	const note = [
 		`Imported "${name}": ${stats.replayed} messages (${size})${stats.summarized ? " after Claude Code's summary" : ""}${stats.omitted ? `; ${stats.omitted} older messages are represented by their prompts only` : ""}${limit < args.budget ? ` (budget capped at ${Math.round(limit / 1000)}k, half the model's context window)` : ""}.`,
 		`Working directory ${replay.cwd}${replay.lostCwd ? ` (Claude Code's ${replay.lostCwd} no longer exists)` : ""}.`,
-		memory ? `Memory: ${memory.dir}.` : "",
 		session.live ? `The session is still open in Claude Code (pid ${session.live.pid}); later changes there are not synced.` : "",
 		copies.some((copy) => copy.touched) ? `Earlier pi copies you continued are kept; /resume lists them as "cc: ${name}".` : "",
 	]
@@ -279,13 +277,8 @@ export function registerImport(pi: ExtensionAPI) {
 					const [{ sessions, scope }, copies] = await Promise.all([candidates(pi, ctx, parsed.all), sessionDirs(ctx).then((dirs) => findCopies(dirs))]);
 					say(ctx, sessions.length ? `Claude Code sessions (${scope}), newest first:\n${sessions.map((session, i) => `${i + 1}. ${label(session, copies)}`).join("\n")}` : "No Claude Code sessions found.", "info");
 				} else if (parsed.sub === "memory") {
-					const memory = await loadMemory(pi, ctx.cwd, importedMemoryDir(ctx));
-					if (!memory) {
-						say(ctx, `Claude Code is not installed here: ${claudeDir()} does not exist.`, "warning");
-						return;
-					}
-					const index = !memory.exists ? "no MEMORY.md yet" : `MEMORY.md has ${memory.index ? memory.index.split("\n").length : 0} lines in the prompt${memory.truncated ? " (cut at the Claude Code limit)" : ""}`;
-					say(ctx, `Claude Code memory for this project: ${memory.dir}\n${index}, ${memory.topics} topic files. The index is added to the system prompt when a session starts.`, "info");
+					const dir = await kronosMemory(ctx.cwd);
+					say(ctx, dir ? `/skill:kronos-memory uses ${dir} on demand.` : "Claude memory sharing is off for this project.", "info");
 				} else {
 					await resume(pi, ctx, parsed, () => live);
 				}

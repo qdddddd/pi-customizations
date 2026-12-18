@@ -210,8 +210,6 @@ export interface Loaded {
 	/** The entries that precede that boundary, newest WINDOW only: the source of its preserved segment. */
 	window: Entry[];
 	boundaries: number;
-	/** Memory directory named in the session's latest system prompt. */
-	memoryDir?: string;
 }
 
 const WINDOW = 600;
@@ -219,7 +217,6 @@ const WINDOW = 600;
 const STORE_CAP = 12_000;
 // Metadata entries (titles, API request logs, file history, ...) start with {"type":"<name>"; they are skipped unparsed.
 const METADATA_LINE = /^\{"type":"(?!user"|assistant"|system"|attachment")/;
-const MEMORY_PROMPT = /persistent file-based memory at `([^`]+)`/;
 
 export function clipMiddle(text: string, max: number): string {
 	if (text.length <= max) return text;
@@ -306,7 +303,6 @@ export async function loadTranscript(path: string, signal?: AbortSignal): Promis
 	let seg: Entry[] = [];
 	let window: Entry[] = [];
 	let boundaries = 0;
-	let memoryDir: string | undefined;
 	for await (const line of jsonlLines(path)) {
 		signal?.throwIfAborted();
 		if (METADATA_LINE.test(line.slice(0, 40))) continue;
@@ -315,10 +311,6 @@ export async function loadTranscript(path: string, signal?: AbortSignal): Promis
 			raw = JSON.parse(line);
 		} catch {
 			continue; // partial last line of a session that is still being written
-		}
-		if (raw.attachment?.type === "prompt_snapshot") {
-			const found = MEMORY_PROMPT.exec(JSON.stringify(raw.attachment.systemPrompt ?? ""));
-			if (found) memoryDir = found[1].replace(/\/+$/, "");
 		}
 		const entry = slim(raw);
 		if (!entry) continue;
@@ -329,7 +321,7 @@ export async function loadTranscript(path: string, signal?: AbortSignal): Promis
 		}
 		seg.push(entry);
 	}
-	return { seg, window, boundaries, memoryDir };
+	return { seg, window, boundaries };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -686,7 +678,6 @@ export interface Replay {
 	/** Directory Claude Code worked in, when it differs from cwd because it no longer exists. */
 	lostCwd?: string;
 	model?: string;
-	memoryDir?: string;
 	lastTs: number;
 	stats: { compactions: number; replayed: number; omitted: number; tokens: number; summarized: boolean; tasks: number };
 }
@@ -755,7 +746,6 @@ export function buildReplay(loaded: Loaded, options: ReplayOptions): Replay | un
 		cwd,
 		lostCwd: projectCwd && projectCwd !== cwd ? projectCwd : undefined,
 		model,
-		memoryDir: loaded.memoryDir,
 		lastTs,
 		stats: { compactions: loaded.boundaries, replayed: kept.length, omitted: dropped.length, tokens: kept.reduce((sum, msg) => sum + msg.tokens, 0), summarized: !!ccSummary, tasks: openTasks.length },
 	};
