@@ -3,6 +3,7 @@ import { type EditorTheme, type TUI, truncateToWidth, visibleWidth } from "@eare
 import { statsOnly } from "./footer.ts";
 
 const MIN_BORDER = 12; // columns of border kept to the left of the name, for the "Working" status
+const RIGHT_STATUS_KEYS = new Set(["anthropic-credit", "pi-usage.quota", "pi-usage.tps"]);
 
 // Pi replaces the editor with a fresh one on every reload and session switch, and the default editor never sees
 // the prompts typed into this one. They are kept on globalThis, which outlives a reload, and replayed into each
@@ -74,17 +75,22 @@ export default function (pi: ExtensionAPI) {
 					footerData: ConstructorParameters<typeof FooterComponent>[1];
 				};
 				const statuses = footerData.getExtensionStatuses();
-				const balance = statuses.get("anthropic-credit");
+				const sanitize = (text: string) => text.replace(/[\r\n\t]/g, " ").replace(/ +/g, " ").trim();
+				const sorted = [...statuses].sort(([a], [b]) => a.localeCompare(b));
+				const rightParts = sorted
+					.filter(([key]) => RIGHT_STATUS_KEYS.has(key))
+					.map(([, text]) => sanitize(text))
+					.filter(Boolean);
+				const remaining = sorted
+					.filter(([key]) => !RIGHT_STATUS_KEYS.has(key))
+					.map(([, text]) => sanitize(text))
+					.filter(Boolean);
 				lines[1] = truncateToWidth(stats, width, "...");
-				if (balance) {
-					const right = truncateToWidth(balance, width, "...");
+				if (rightParts.length) {
+					const right = truncateToWidth(rightParts.join(" "), width, "...");
 					const room = width - visibleWidth(right);
 					const left = room > 1 ? truncateToWidth(stats, room - 1, "...") : "";
 					lines[1] = left + " ".repeat(room - visibleWidth(left)) + right;
-					const remaining = [...statuses]
-						.filter(([key]) => key !== "anthropic-credit")
-						.sort(([a], [b]) => a.localeCompare(b))
-						.map(([, text]) => text.replace(/[\r\n\t]/g, " ").replace(/ +/g, " ").trim());
 					if (remaining.length) {
 						lines[2] = truncateToWidth(remaining.join(" "), width, ctx.ui.theme.fg("dim", "..."));
 					} else {
