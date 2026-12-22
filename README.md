@@ -1,6 +1,6 @@
 # Pi customizations
 
-This repository stores the user-level Pi settings, the Alt+P model picker binding, both Gruvbox themes, the workflow extension, the Claude Code bridge extension, the peer messaging extension, and the compact transcript patch. The workflow extension provides `/advisor`, `/review`, `/agents`, hashline editing, project memory, interactive forms, language-server tools, and a debugger.
+This repository stores the user-level Pi settings, the Alt+P model picker binding, both Gruvbox themes, the workflow extension, the Claude Code bridge extension, the peer messaging extension, the `/cd` extension, and the compact transcript patch. The workflow extension provides `/advisor`, `/review`, `/agents`, hashline editing, project memory, interactive forms, language-server tools, and a debugger.
 
 ## Restore the configuration
 
@@ -70,6 +70,15 @@ The `model-border` extension swaps the session name and the model. The session n
 The label comes from replacing Pi's prompt editor with a `CustomEditor` subclass that keeps the built-in editor behaviour, so it conflicts with any other extension that replaces the editor. Pi uses the last editor loaded. Pi installs a fresh editor on every reload and session switch, so the extension keeps the submitted prompts and replays them into each new editor, which keeps the up arrow's history across `/reload` and `/new`. The footer hides the input, output, cache-read and cache-write token totals, shows the cache hit rate with a `🖫` prefix, and right-aligns `anthropic-credit`, `pi-usage.quota` and `pi-usage.tps` on the metrics row. Unloading the extension restores the original footer.
 
 Run the tests with `node --test agent/extensions/model-border/`.
+
+## Move a session to another working directory
+
+The `cd` extension adds `/cd [dir|-]` to move the current session to a different working directory. Link it with `ln -s "$PWD/agent/extensions/cd" ~/.pi/agent/extensions/cd`, then run `/reload`.
+
+- **Targets.** `/cd <path>` resolves relative paths against the session's current directory, expands `~`, strips surrounding quotes or shell-escaped characters, and canonicalizes symlinks to match `process.cwd()`. `/cd` with no argument moves to `$HOME`; `/cd -` returns to the previous directory. Tab completion suggests subdirectories (including symlinks to directories) and `-`.
+- **How it moves.** The extension writes the session JSONL into the target directory's session folder with an updated `cwd` header (preserving the session ID, permissions, and any `.acp.json` sidecar), switches Pi to it via `ctx.switchSession()`, and removes the old file only after the switch succeeds. Because Pi rebuilds its cwd-bound runtime on switch, tools, project settings, context files, skills, and the footer update to the new directory automatically. Cancelled switches leave the original session untouched. Unsaved sessions (`--no-session`) cannot be moved.
+
+Run the tests with `node --test agent/extensions/cd/`.
 
 ## Restore the compact transcript
 

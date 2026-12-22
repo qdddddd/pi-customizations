@@ -34,3 +34,6 @@
 !/agent/extensions/ui-patch/
 /agent/extensions/ui-patch/*
 !/agent/extensions/ui-patch/*.ts
+!/agent/extensions/cd/
+/agent/extensions/cd/*
+!/agent/extensions/cd/*.ts
