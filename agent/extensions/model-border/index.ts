@@ -1,6 +1,6 @@
 import { CustomEditor, type ExtensionAPI, FooterComponent, type KeybindingsManager } from "@earendil-works/pi-coding-agent";
 import { type EditorTheme, type TUI, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { statsOnly } from "./footer.ts";
+import { formatPathLine, statsOnly } from "./footer.ts";
 
 const MIN_BORDER = 12; // columns of border kept to the left of the name, for the "Working" status
 const RIGHT_STATUS_KEYS = new Set(["anthropic-credit", "pi-usage.quota", "pi-usage.tps"]);
@@ -54,27 +54,36 @@ export default function (pi: ExtensionAPI) {
 		ctx.ui.setEditorComponent((tui, theme, keybindings) => new ModelBorderEditor(tui, theme, keybindings));
 		footer.render = function (width) {
 			const lines = pristine.call(this, width);
-			// Pi ends the path line with " • <session name>"; render it untruncated, put the model there instead and
-			// truncate the result the way Pi does.
-			const { session } = this as unknown as { session: { sessionManager: { getSessionName(): string | undefined } } };
+			// Pi ends the path line with " • <session name>"; render it untruncated, swap in the model, and shorten
+			// the directory and model name progressively when the terminal is too narrow.
+			const { session, footerData } = this as unknown as {
+				session: { sessionManager: { getSessionName(): string | undefined } };
+				footerData: ConstructorParameters<typeof FooterComponent>[1];
+			};
 			const name = session.sessionManager.getSessionName();
+			const branch = footerData.getGitBranch();
 			const theme = ctx.ui.theme;
 			const full = pristine.call(this, 10_000)[0];
 			const [open, close] = theme.fg("dim", "\0").split("\0");
 			if (full.startsWith(open) && full.endsWith(close)) {
-				let path = full.slice(open.length, full.length - close.length);
-				if (name && path.endsWith(` • ${name}`)) path = path.slice(0, -` • ${name}`.length);
-				if (model) path += ` • ${model}`;
-				lines[0] = truncateToWidth(theme.fg("dim", path), width, theme.fg("dim", "..."));
+				let dir = full.slice(open.length, full.length - close.length);
+				if (name && dir.endsWith(` • ${name}`)) dir = dir.slice(0, -` • ${name}`.length);
+				let activeBranch: string | undefined;
+				if (branch && dir.endsWith(` (${branch})`)) {
+					dir = dir.slice(0, -` (${branch})`.length);
+					activeBranch = branch;
+				}
+				const header = formatPathLine(
+					{ dir, branch: activeBranch, model },
+					width,
+					{ widthOf: visibleWidth, truncate: truncateToWidth },
+				);
+				lines[0] = truncateToWidth(theme.fg("dim", header), width, theme.fg("dim", "…"));
 			}
 			if (lines.length > 1) {
 				// Give Pi room to render all the stats before removing the counts on narrow terminals.
 				const statsLine = width < 80 ? pristine.call(this, 80)[1] : lines[1];
 				const stats = statsOnly(statsLine);
-				// Pi keeps the keyed statuses on the footer's data provider.
-				const { footerData } = this as unknown as {
-					footerData: ConstructorParameters<typeof FooterComponent>[1];
-				};
 				const statuses = footerData.getExtensionStatuses();
 				const sanitize = (text: string) => text.replace(/[\r\n\t]/g, " ").replace(/ +/g, " ").trim();
 				const sorted = [...statuses].sort(([a], [b]) => a.localeCompare(b));
