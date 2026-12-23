@@ -4,6 +4,7 @@ import { statsOnly } from "./footer.ts";
 
 const MIN_BORDER = 12; // columns of border kept to the left of the name, for the "Working" status
 const RIGHT_STATUS_KEYS = new Set(["anthropic-credit", "pi-usage.quota", "pi-usage.tps"]);
+const HIDDEN_STATUS_KEYS = new Set(["antigravity"]);
 
 // Pi replaces the editor with a fresh one on every reload and session switch, and the default editor never sees
 // the prompts typed into this one. They are kept on globalThis, which outlives a reload, and replayed into each
@@ -81,8 +82,9 @@ export default function (pi: ExtensionAPI) {
 					.filter(([key]) => RIGHT_STATUS_KEYS.has(key))
 					.map(([, text]) => sanitize(text))
 					.filter(Boolean);
+				const hidden = sorted.some(([key]) => HIDDEN_STATUS_KEYS.has(key));
 				const remaining = sorted
-					.filter(([key]) => !RIGHT_STATUS_KEYS.has(key))
+					.filter(([key]) => !RIGHT_STATUS_KEYS.has(key) && !HIDDEN_STATUS_KEYS.has(key))
 					.map(([, text]) => sanitize(text))
 					.filter(Boolean);
 				lines[1] = truncateToWidth(stats, width, "...");
@@ -91,9 +93,11 @@ export default function (pi: ExtensionAPI) {
 					const room = width - visibleWidth(right);
 					const left = room > 1 ? truncateToWidth(stats, room - 1, "...") : "";
 					lines[1] = left + " ".repeat(room - visibleWidth(left)) + right;
+				}
+				if (rightParts.length || hidden) {
 					if (remaining.length) {
 						lines[2] = truncateToWidth(remaining.join(" "), width, ctx.ui.theme.fg("dim", "..."));
-					} else {
+					} else if (lines.length > 2) {
 						lines.splice(2, 1);
 					}
 				}
